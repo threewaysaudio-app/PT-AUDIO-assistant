@@ -37,6 +37,74 @@ def _attr_bool(track_attrs: Any, field: str, default: bool = False) -> bool:
     return int(raw) in (2, 3, 4)
 
 
+def _proto_to_dict(obj: Any) -> dict:
+    """Convert protobuf responses (e.g. Undo/Redo) into JSON-serializable dicts."""
+    if obj is None:
+        return {}
+    if isinstance(obj, dict):
+        return obj
+    try:
+        from google.protobuf.json_format import MessageToDict
+
+        return MessageToDict(obj, preserving_proto_field_name=True)
+    except Exception:
+        return {"raw": str(obj)}
+
+
+def _detect_timeline_location_type(time_str: str, pb2: Any) -> int:
+    """Infer PTSL TimelineLocationType from a formatted location string."""
+    s = (time_str or "").strip()
+    if s.isdigit():
+        return pb2.TLType_Samples
+    if "|" in s:
+        return pb2.TLType_BarsBeats
+    if len(s.split(":")) == 4:
+        return pb2.TLType_TimeCode
+    return pb2.TLType_MinSecs
+
+
+def _query_export_mix_sources(engine: Any, source_type: int) -> list[str]:
+    """Query valid ExportMix source names for the given EM_SourceType."""
+    try:
+        from ptsl.ops import Operation
+
+        class CId_GetExportMixSourceList(Operation):
+            pass
+
+        op = CId_GetExportMixSourceList(type=source_type)
+        engine.client.run(op)
+        return list(getattr(op.response, "source_list", []) or [])
+    except Exception:
+        return []
+
+
+def _resolve_export_mix_source(engine: Any, pb2: Any) -> Any:
+    """Resolve the active ExportMix source matching Pro Tools 2026.11's source list."""
+    try:
+        monitor_path = (engine.get_monitor_output_path() or "").strip()
+    except Exception:
+        monitor_path = ""
+
+    outputs = _query_export_mix_sources(engine, pb2.EMSType_Output)
+    phys_outs = _query_export_mix_sources(engine, pb2.EMSType_PhysicalOut)
+    buses = _query_export_mix_sources(engine, pb2.EMSType_Bus)
+
+    if monitor_path and monitor_path in outputs:
+        return pb2.EM_SourceInfo(source_type=pb2.EMSType_Output, name=monitor_path)
+    if outputs:
+        return pb2.EM_SourceInfo(source_type=pb2.EMSType_Output, name=outputs[0])
+    if monitor_path and monitor_path in phys_outs:
+        return pb2.EM_SourceInfo(source_type=pb2.EMSType_PhysicalOut, name=monitor_path)
+    if phys_outs:
+        return pb2.EM_SourceInfo(source_type=pb2.EMSType_PhysicalOut, name=phys_outs[0])
+    if buses:
+        return pb2.EM_SourceInfo(source_type=pb2.EMSType_Bus, name=buses[0])
+    return pb2.EM_SourceInfo(
+        source_type=pb2.EMSType_Output,
+        name=monitor_path or "Main Out 1-2",
+    )
+
+
 def _diagnose_error(exc: Exception) -> str:
     msg = str(exc)
     low = msg.lower()
@@ -427,9 +495,7 @@ class LivePTSLAdapter(PTSLAdapter):
     def set_timeline_selection(self, in_time: str, out_time: Optional[str] = None) -> None:
         from ptsl import PTSL_pb2
 
-        loc_type = (
-            PTSL_pb2.TLType_TimeCode if len(in_time.split(":")) == 4 else PTSL_pb2.TLType_MinSecs
-        )
+        loc_type = _detect_timeline_location_type(in_time, PTSL_pb2)
         self._call(
             lambda e: e.set_timeline_selection(
                 in_time=in_time,
@@ -446,10 +512,10 @@ class LivePTSLAdapter(PTSLAdapter):
         return self._call(lambda e: e.transport_state())
 
     def undo(self, depth: int = 1) -> dict:
-        return self._call(lambda e: e.undo(depth=depth))
+        return self._call(lambda e: _proto_to_dict(e.undo(depth=depth)))
 
     def redo(self, depth: int = 1) -> dict:
-        return self._call(lambda e: e.redo(depth=depth))
+        return self._call(lambda e: _proto_to_dict(e.redo(depth=depth)))
 
     def export_session_text(self) -> str:
         # Always write to temp file instead of ESI_String due to known PTSL errata.
@@ -506,12 +572,7 @@ class LivePTSLAdapter(PTSLAdapter):
         }
 
         def _run(engine: Any) -> str:
-            monitor_path = engine.get_monitor_output_path() or "Main Out 1-2"
-            sources = [
-                PTSL_pb2.EM_SourceInfo(
-                    source_type=PTSL_pb2.EMSType_Output, name=monitor_path
-                )
-            ]
+            sources = [_resolve_export_mix_source(engine, PTSL_pb2)]
             audio_info = PTSL_pb2.EM_AudioInfo(
                 export_format=PTSL_pb2.EF_Interleaved,
                 bit_depth=bd_map.get(bit_depth, PTSL_pb2.Bit24),
@@ -540,7 +601,17 @@ class LivePTSLAdapter(PTSLAdapter):
                 dolby_atmos_info=dolby_info,
                 offline_bounce=PTSL_pb2.TB_True,
             )
-            return str(out_dir / f"{base_name}.wav")
+            expected = out_dir / f"{base_name}.wav"
+            if expected.exists():
+                return str(expected)
+            matches = sorted(
+                out_dir.glob(f"{base_name}*.wav"),
+                key=lambda p: p.stat().st_mtime,
+                reverse=True,
+            )
+            if matches:
+                return str(matches[0])
+            return str(expected)
 
         return self._call(_run)
 

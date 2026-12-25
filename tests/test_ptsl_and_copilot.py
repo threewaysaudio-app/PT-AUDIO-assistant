@@ -1,7 +1,15 @@
 from __future__ import annotations
 
+import json
+
 from pt_audio_assistant.ai.nl_copilot import execute_plan, plan_command
-from pt_audio_assistant.ptsl.live_adapter import LivePTSLAdapter
+from pt_audio_assistant.ptsl import live_adapter as live_mod
+from pt_audio_assistant.ptsl.live_adapter import (
+    LivePTSLAdapter,
+    _detect_timeline_location_type,
+    _proto_to_dict,
+    _resolve_export_mix_source,
+)
 from pt_audio_assistant.services.revision_service import capture_mix_snapshot
 from pt_audio_assistant.services.session_store import StudioStore, compute_snapshot_diff
 
@@ -46,3 +54,81 @@ def test_snapshot_diff_tracks_and_markers(mock_ptsl, tmp_path):
     diff = compute_snapshot_diff(snap_a, snap_b)
     assert any(c["track"] == "VX_BGV_L" for c in diff.track_state_changes)
     assert any(m["number"] == 99 for m in diff.added_markers)
+
+
+def test_detect_timeline_location_type():
+    from ptsl import PTSL_pb2
+
+    assert _detect_timeline_location_type("0", PTSL_pb2) == PTSL_pb2.TLType_Samples
+    assert _detect_timeline_location_type("192000", PTSL_pb2) == PTSL_pb2.TLType_Samples
+    assert _detect_timeline_location_type("00:00:01:00", PTSL_pb2) == PTSL_pb2.TLType_TimeCode
+    assert _detect_timeline_location_type("00:00:01:00.00", PTSL_pb2) == PTSL_pb2.TLType_TimeCode
+    assert _detect_timeline_location_type("1|1|000", PTSL_pb2) == PTSL_pb2.TLType_BarsBeats
+    assert _detect_timeline_location_type("0:04.000", PTSL_pb2) == PTSL_pb2.TLType_MinSecs
+
+
+def test_proto_to_dict_serializable():
+    from ptsl import PTSL_pb2
+
+    resp = PTSL_pb2.UndoResponseBody(
+        operations=[
+            PTSL_pb2.UndoHistoryOperation(
+                time="2026-12-26T00:36:47+0700",
+                operation="Edit Memory Location",
+            )
+        ]
+    )
+    converted = _proto_to_dict(resp)
+    assert isinstance(converted, dict)
+    assert json.loads(json.dumps(converted))["operations"][0]["operation"] == "Edit Memory Location"
+    assert _proto_to_dict({"a": 1}) == {"a": 1}
+    assert _proto_to_dict(None) == {}
+
+
+def test_resolve_export_mix_source_prefers_valid_source(monkeypatch):
+    from ptsl import PTSL_pb2
+
+    class _FakeEngine:
+        def __init__(self, monitor_path: str):
+            self._monitor_path = monitor_path
+
+        def get_monitor_output_path(self) -> str:
+            return self._monitor_path
+
+    def _query_both(_engine, source_type: int) -> list[str]:
+        if source_type == PTSL_pb2.EMSType_PhysicalOut:
+            return ["FIREFACE OUT"]
+        if source_type == PTSL_pb2.EMSType_Output:
+            return ["OUT"]
+        return []
+
+    monkeypatch.setattr(live_mod, "_query_export_mix_sources", _query_both)
+
+    # Logical Output preferred over multi-channel PhysicalOut
+    src1 = _resolve_export_mix_source(_FakeEngine("FIREFACE OUT"), PTSL_pb2)
+    assert src1.source_type == PTSL_pb2.EMSType_Output
+    assert src1.name == "OUT"
+
+    # Matching monitor output name inside Output list wins over outputs[0]
+    def _query_multi_out(_engine, source_type: int) -> list[str]:
+        if source_type == PTSL_pb2.EMSType_PhysicalOut:
+            return ["FIREFACE OUT"]
+        if source_type == PTSL_pb2.EMSType_Output:
+            return ["Main Out 1-2", "Alt Out"]
+        return []
+
+    monkeypatch.setattr(live_mod, "_query_export_mix_sources", _query_multi_out)
+    src2 = _resolve_export_mix_source(_FakeEngine("Alt Out"), PTSL_pb2)
+    assert src2.source_type == PTSL_pb2.EMSType_Output
+    assert src2.name == "Alt Out"
+
+    # Falls back to PhysicalOut when no logical Output exists
+    def _query_phys_only(_engine, source_type: int) -> list[str]:
+        if source_type == PTSL_pb2.EMSType_PhysicalOut:
+            return ["FIREFACE OUT"]
+        return []
+
+    monkeypatch.setattr(live_mod, "_query_export_mix_sources", _query_phys_only)
+    src3 = _resolve_export_mix_source(_FakeEngine("FIREFACE OUT"), PTSL_pb2)
+    assert src3.source_type == PTSL_pb2.EMSType_PhysicalOut
+    assert src3.name == "FIREFACE OUT"
