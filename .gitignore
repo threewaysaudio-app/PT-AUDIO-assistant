@@ -1,0 +1,43 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Local Studio Runtime Data
+.pt_assistant_data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Avid proprietary / Pro Tools session binaries (never commit)
+PTSL.proto
+*.ptx
+*.ptf
+*.bak
+*.wav
+*.aif
+*.aiff
+*.flac
+*.mp3
+
+# Environment / OS
+.env
+.env.*
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

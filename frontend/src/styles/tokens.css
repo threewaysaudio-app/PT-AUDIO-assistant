@@ -1,0 +1,43 @@
+:root {
+  /* Warm obsidian / graphite studio hardware chassis */
+  --bg-chassis: #111214;
+  --bg-bay: #17191d;
+  --bg-bay-elevated: #1c1f25;
+  --bg-control: #23262e;
+  --bg-control-hover: #2a2e38;
+  --bg-input: #131518;
+
+  /* Crisp aluminum hairlines */
+  --hairline: rgba(237, 239, 242, 0.08);
+  --hairline-strong: rgba(237, 239, 242, 0.14);
+
+  /* Ink */
+  --text-primary: #edeff2;
+  --text-secondary: #9aa1ae;
+  --text-muted: #6c7380;
+
+  /* Studio hardware signal accents (strictly no purple/violet) */
+  --amber: #e5a039;
+  --amber-soft: rgba(229, 160, 57, 0.14);
+  --emerald: #34c77b;
+  --emerald-soft: rgba(52, 199, 123, 0.14);
+  --crimson: #e54d4d;
+  --crimson-soft: rgba(229, 77, 77, 0.15);
+  --cobalt: #4b9ce2;
+  --cobalt-soft: rgba(75, 156, 226, 0.14);
+
+  /* Typography */
+  --font-sans: 'Instrument Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* Layout */
+  --sidebar-width: 232px;
+  --topbar-height: 60px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* Subtle hardware depth */
+  --shadow-console: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-modal: 0 24px 64px rgba(0, 0, 0, 0.65);
+}
